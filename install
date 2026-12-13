@@ -7,10 +7,11 @@
 # (install-zsh, install-nvim, install-bonclay, get-bonclay, linux.yaml).
 #
 # Usage:
-#   ./install              # full install (packages, links, plugins, fonts, shell)
-#   ./install --dry-run    # show what would happen, change nothing
-#   ./install --no-packages # skip package installation, just wire up configs
-#   ./install --no-shell   # keep the current login shell
+#   ./install                # full install (packages, links, plugins, fonts, shell)
+#   ./install --dry-run      # show what would happen, change nothing
+#   ./install --no-packages  # skip package installation, just wire up configs
+#   ./install --no-shell     # keep the current login shell
+#   ./install --duxlabs      # also install the Dux desktop (DMS) + niri
 #
 # Extra arguments are forwarded to dotbot, e.g. ./install --verbose
 #
@@ -43,6 +44,7 @@ run()     { if [[ ${DRY_RUN} -eq 1 ]]; then echo "${DIM}    [dry-run] $*${NC}"; 
 DRY_RUN=0
 DO_PACKAGES=1
 DO_SHELL=1
+DO_DUXLABS=0
 DOTBOT_ARGS=()
 
 while [[ $# -gt 0 ]]; do
@@ -50,8 +52,9 @@ while [[ $# -gt 0 ]]; do
     -n|--dry-run)     DRY_RUN=1 ;;
     --no-packages)    DO_PACKAGES=0 ;;
     --no-shell)       DO_SHELL=0 ;;
+    --duxlabs)        DO_DUXLABS=1 ;;
     -h|--help)
-      sed -n '3,17p' "${BASH_SOURCE[0]}" | sed 's/^#\{1,\} \{0,1\}//'
+      sed -n '3,18p' "${BASH_SOURCE[0]}" | sed 's/^#\{1,\} \{0,1\}//'
       exit 0
       ;;
     *) DOTBOT_ARGS+=("$1") ;;
@@ -477,6 +480,66 @@ install_nerd_fonts() {
   fi
 }
 
+# ---------------------------------------------------------------------------
+# Dux desktop (DMS) — opt-in via --duxlabs
+#
+# Dux ships its own COPR (duxlabs/dms) and a binary installer. Installed here
+# in headless mode for niri + ghostty, which is what these dotfiles target.
+#
+# Deliberately does NOT pass --replace-configs: that flag overwrites your
+# configs, and these dotfiles manage ~/.config/niri and ~/.config/ghostty via
+# dotbot. Passing it would clobber this repo's links.
+# ---------------------------------------------------------------------------
+DUXLABS_COMPOSITOR="niri"
+DUXLABS_TERMINAL="ghostty"
+
+install_duxlabs() {
+  if [[ "${DISTRO}" != "fedora" ]]; then
+    warn "Duxlabs is only packaged for Fedora — skipping (detected: ${DISTRO})"
+    return
+  fi
+
+  if have dms; then
+    info "DMS already installed — nothing to do"
+    return
+  fi
+
+  # The upstream installer refuses to run as root and needs a TTY, so it is
+  # driven headlessly here instead of piping curl to sh.
+  if ! have curl; then
+    warn "curl missing — cannot install duxlabs"
+    return
+  fi
+
+  info "Installing Dux desktop (DMS) for ${DUXLABS_COMPOSITOR} + ${DUXLABS_TERMINAL}..."
+
+  local tmp url
+  tmp="$(mktemp -d)"
+  # shellcheck disable=SC2064  # tmp expands now, on purpose
+  trap "rm -rf '${tmp}'" RETURN
+
+  url="https://github.com/duxlabs-dev/dux-shell/releases/latest/download/duxinstall-$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/').gz"
+
+  run curl -fsSL -o "${tmp}/duxinstall.gz" "${url}"
+
+  if [[ ${DRY_RUN} -eq 0 ]]; then
+    gunzip -f "${tmp}/duxinstall.gz"
+    chmod +x "${tmp}/duxinstall"
+    # Headless mode requires both flags; --yes suppresses the prompts.
+    "${tmp}/duxinstall" \
+      --compositor "${DUXLABS_COMPOSITOR}" \
+      --term "${DUXLABS_TERMINAL}" \
+      --yes || warn "duxlabs installer reported an error"
+  fi
+
+  if have dms; then
+    success "Dux desktop installed"
+    info "Log out and pick the niri session to use it"
+  else
+    warn "DMS not found after install — check https://duxlabs.dev/docs/"
+  fi
+}
+
 # libinput-config patches scroll-factor on Wayland; built from source.
 install_libinput_config() {
   [[ -f "${BASEDIR}/libinput-config/libinput.conf" ]] || return 0
@@ -550,6 +613,10 @@ main() {
     install_fonts
     install_nerd_fonts
     install_libinput_config
+
+    if [[ ${DO_DUXLABS} -eq 1 ]]; then
+      install_duxlabs
+    fi
   fi
 
   if [[ ${DO_SHELL} -eq 1 ]]; then
