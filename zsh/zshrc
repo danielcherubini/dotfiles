@@ -98,3 +98,7 @@ alias get_idf=". $HOME/esp-idf/export.sh"
 
 # Added by protector CLI
 [ -f ~/.protector/env ] && source ~/.protector/env
+
+
+# Added by Antigravity CLI installer
+export PATH="/home/daniel/.local/bin:$PATH"

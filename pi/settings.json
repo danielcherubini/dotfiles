@@ -1,14 +1,13 @@
 {
-  "lastChangelogVersion": "0.84.2",
+  "lastChangelogVersion": "0.84.3",
   "defaultProvider": "tama",
   "defaultModel": "Qwen/Qwen3.8-27B",
   "packages": [
     "npm:pi-web-access",
     "npm:pi-updater",
-    "npm:pi-dracula",
-    "npm:pi-mcp-adapter"
+    "npm:pi-dracula"
   ],
-  "defaultThinkingLevel": "medium",
+  "defaultThinkingLevel": "high",
   "theme": "dracula",
   "hideThinkingBlock": false,
   "quietStartup": false,
@@ -24,8 +23,8 @@
   "enabledModels": [
     "openrouter/openrouter/free",
     "openrouter/moonshotai/kimi-k3",
-    "openrouter/deepseek/deepseek-v4-flash-0731",
-    "tama/Qwen/Qwen3.8-27B"
+    "tama/Qwen/Qwen3.8-27B",
+    "openrouter/~deepseek/deepseek-v4-flash-latest"
   ],
   "archimedes.notify": {
     "enabled": true,
