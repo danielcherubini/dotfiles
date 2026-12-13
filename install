@@ -580,7 +580,39 @@ set_zsh_as_shell() {
   fi
 
   info "Setting zsh as the login shell"
-  run chsh -s "${zsh_path}"
+
+  # `chsh` prompts for the user's own password on a TTY, which fails in a
+  # non-interactive session (ssh without -t, CI, etc). When we already have
+  # root we can set it directly instead.
+  if [[ ${DRY_RUN} -eq 1 ]]; then
+    run chsh -s "${zsh_path}"
+    return
+  fi
+
+  if [[ $EUID -eq 0 ]]; then
+    # Root may change any user's shell with no password.
+    if chsh -s "${zsh_path}" "$USER" 2>/dev/null; then
+      success "Login shell set to zsh"
+      return
+    fi
+  elif have sudo && sudo -n true 2>/dev/null; then
+    # Passwordless sudo lets us write passwd directly for the current user.
+    if [[ -w /etc/passwd ]]; then
+      sudo usermod --shell "${zsh_path}" "$USER" && {
+        success "Login shell set to zsh"
+        return
+      }
+    fi
+    if sudo chsh -s "${zsh_path}" "$USER" 2>/dev/null; then
+      success "Login shell set to zsh"
+      return
+    fi
+  fi
+
+  # Fall back to an interactive chsh, which will prompt for the password.
+  warn "Could not set the shell non-interactively"
+  warn "Run this yourself to finish:"
+  echo "    chsh -s ${zsh_path}"
 }
 
 # ---------------------------------------------------------------------------
