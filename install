@@ -152,9 +152,9 @@ FEDORA_PACKAGES=(
   fira-code-fonts
   google-noto-color-emoji-fonts
   jetbrains-mono-fonts
-  # NOTE: the "FiraCode Nerd Font" family required by kitty.conf is NOT
-  # packaged in Fedora's official repos. It is installed from the upstream
-  # nerd-fonts release by install_nerd_font() below.
+  # NOTE: the Nerd Font families the configs need (FiraCode, FiraMono) are NOT
+  # packaged in Fedora's official repos. They are installed from the upstream
+  # nerd-fonts release by install_nerd_fonts() below.
 
   # --- utilities used by the configs ---
   unzip
@@ -371,36 +371,110 @@ install_fonts() {
   run sudo_run fc-cache -f
 }
 
-# kitty.conf sets `font_family FiraCode Nerd Font`. Fedora has no packaged
-# Nerd Font, so fetch the family straight from the upstream release.
-NERD_FONT_VERSION="3.4.0"
-NERD_FONT_FAMILY="FiraCode"
+# ---------------------------------------------------------------------------
+# Nerd Fonts (https://www.nerdfonts.com/)
+#
+# Fedora packages no Nerd Font, and the families these configs ask for are not
+# available from any distro repo, so they are fetched from the upstream
+# ryanoasis/nerd-fonts release. The version is resolved from the release feed
+# rather than pinned, so the script does not rot as releases move on.
+# ---------------------------------------------------------------------------
+NERD_FONT_REPO="ryanoasis/nerd-fonts"
+NERD_FONT_INSTALL_DIR="/usr/share/fonts/nerd-fonts"
 
-install_nerd_font() {
-  # Anything in the family is a good enough signal.
-  if fc-list 2>/dev/null | grep -q "${NERD_FONT_FAMILY} Nerd Font"; then
-    info "Nerd Font (${NERD_FONT_FAMILY}) already installed"
-    return
-  fi
+# Families referenced by the terminal configs, as upstream asset names:
+#   FiraCode -> kitty.conf `font_family FiraCode Nerd Font`
+#            -> ghostty/config.ghostty `font-family = "FiraCode Nerd Font"`
+#   FiraMono -> alacritty/windows.toml `FiraMono Nerd Font`
+NERD_FONT_FAMILIES=(FiraCode FiraMono)
 
+# Latest release tag, e.g. "v3.5.1". Falls back to empty on failure.
+nerd_font_latest_version() {
+  # The release redirect carries the tag and needs no API call, which keeps us
+  # off GitHub's 60-requests/hour unauthenticated rate limit.
+  local location
+  location="$(curl -sI "https://github.com/${NERD_FONT_REPO}/releases/latest" 2>/dev/null \
+    | tr -d '\r' | awk 'tolower($1) == "location:" { print $2 }')"
+  [[ -n "${location}" ]] || return 1
+  basename "${location}"
+}
+
+install_nerd_fonts() {
   if ! have unzip; then
-    warn "unzip missing — cannot install the Nerd Font; install unzip first"
+    warn "unzip missing — cannot install Nerd Fonts; install unzip first"
     return
   fi
 
-  info "Installing ${NERD_FONT_FAMILY} Nerd Font v${NERD_FONT_VERSION}..."
-  local tmp url
-  tmp="$(mktemp -d)"
-  url="https://github.com/ryanoasis/nerd-fonts/releases/download/v${NERD_FONT_VERSION}/${NERD_FONT_FAMILY}.zip"
-
-  run curl -fsSL -o "${tmp}/${NERD_FONT_FAMILY}.zip" "${url}"
-  if [[ ${DRY_RUN} -eq 0 ]]; then
-    unzip -q -o "${tmp}/${NERD_FONT_FAMILY}.zip" -d "${tmp}/fonts"
-    sudo_run mkdir -p /usr/share/fonts/nerd-fonts
-    sudo_run install -m 644 "${tmp}"/fonts/*.ttf /usr/share/fonts/nerd-fonts/
-    sudo_run fc-cache -f
+  local version
+  if ! version="$(nerd_font_latest_version)"; then
+    warn "Could not determine the latest Nerd Fonts release — skipping"
+    return
   fi
-  rm -rf "${tmp}"
+
+  local family tmp
+  local installed=0
+  local missing=()
+
+  for family in "${NERD_FONT_FAMILIES[@]}"; do
+    # Detect the family before downloading. `grep -q` exits on its first match,
+    # which SIGPIPEs fc-list; under `pipefail` that surfaces as a non-zero
+    # status, so capture the list first and match with a bash glob instead.
+    local families
+    families="$(fc-list : family 2>/dev/null || true)"
+    if [[ "${families}" == *"${family} Nerd Font"* ]]; then
+      info "  ${family} Nerd Font already installed"
+      installed=1
+      continue
+    fi
+
+    info "  fetching ${family} Nerd Font (${version})..."
+    tmp="$(mktemp -d)"
+
+    if ! curl -fsSL -o "${tmp}/${family}.zip" \
+      "https://github.com/${NERD_FONT_REPO}/releases/download/${version}/${family}.zip"; then
+      warn "  could not download ${family} — skipping"
+      rm -rf "${tmp}"
+      missing+=("${family}")
+      continue
+    fi
+
+    if [[ ${DRY_RUN} -eq 0 ]]; then
+      unzip -q -o "${tmp}/${family}.zip" -d "${tmp}/fonts"
+      sudo_run mkdir -p "${NERD_FONT_INSTALL_DIR}"
+      # Extensions vary by family — FiraCode ships .ttf, FiraMono ships .otf.
+      # Collect whatever font files are present so neither is dropped.
+      local files=()
+      local ext
+      for ext in ttf otf; do
+        local f
+        for f in "${tmp}"/fonts/*."${ext}"; do
+          [[ -f "${f}" ]] && files+=("${f}")
+        done
+      done
+      if [[ ${#files[@]} -gt 0 ]]; then
+        sudo_run install -m 644 "${files[@]}" "${NERD_FONT_INSTALL_DIR}/"
+        installed=1
+      else
+        warn "  no font files found in the ${family} archive"
+        missing+=("${family}")
+      fi
+    else
+      echo "${DIM}    [dry-run] would install ${family} to ${NERD_FONT_INSTALL_DIR}${NC}"
+      installed=1
+    fi
+
+    rm -rf "${tmp}"
+  done
+
+  if [[ ${installed} -eq 1 && ${DRY_RUN} -eq 0 ]]; then
+    run sudo_run fc-cache -f
+    success "Nerd Fonts installed to ${NERD_FONT_INSTALL_DIR}"
+  fi
+
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    warn "Missing Nerd Font families: ${missing[*]}"
+    warn "kitty/ghostty will fall back to a default font until these are installed"
+  fi
 }
 
 # libinput-config patches scroll-factor on Wayland; built from source.
@@ -474,7 +548,7 @@ main() {
     run_dotbot
     install_zsh_plugins
     install_fonts
-    install_nerd_font
+    install_nerd_fonts
     install_libinput_config
   fi
 
